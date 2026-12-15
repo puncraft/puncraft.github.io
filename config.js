@@ -22,7 +22,7 @@ window.SITE = {
       name: "Quicher",
       description: "QR & barcode generator. No ads.",
       icon: "▦",
-      url: "https://qr.puncraft.ca",
+      url: "/quicher/",
     },
     {
       name: "Feed The Week",
