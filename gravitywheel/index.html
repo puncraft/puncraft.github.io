@@ -403,7 +403,7 @@
       <input type="checkbox" id="showPaths">
       Show Paths
     </label>
-    <div class="hint">Long exposure: every star leaves a faint line where it has been. Turn off to clear.</div>
+    <div class="hint">Long exposure: every star leaves a faint line where it has been. Cleared by presets, new stars, Randomize, or turning this off.</div>
   </div>
 
   <button class="action" id="randomizeBtn">Randomize Positions</button>
@@ -545,7 +545,14 @@
     }
   }
 
+  // Old paths belong to stars that no longer exist (or have been scattered)
+  function clearPaths() {
+    pathsCtx.clearRect(0, 0, width, height);
+  }
+
+  // Used by presets, Regenerate Stars and the Number of Stars slider
   function createStars(n) {
+    clearPaths();
     stars = [];
     for (let i = 0; i < n; i++) {
       stars.push(new Star());
@@ -553,6 +560,7 @@
   }
 
   function randomizePositions() {
+    clearPaths();
     for (const s of stars) {
       s.x = Math.random() * width;
       s.y = Math.random() * height;
@@ -907,7 +915,7 @@
 
   showPathsInput.addEventListener('change', () => {
     config.showPaths = showPathsInput.checked;
-    if (!config.showPaths) pathsCtx.clearRect(0, 0, width, height);
+    if (!config.showPaths) clearPaths();
   });
 
   randomizeBtn.addEventListener('click', randomizePositions);
