@@ -17,9 +17,18 @@
 
   canvas {
     display: block;
-    background: #000;
+    position: fixed;
+    top: 0;
+    left: 0;
+  }
+
+  #canvas {
     touch-action: none;
     cursor: crosshair;
+  }
+
+  #pathsCanvas {
+    pointer-events: none;
   }
 
   /* Toggle button */
@@ -273,6 +282,7 @@
 </head>
 <body>
 
+<canvas id="pathsCanvas"></canvas>
 <canvas id="canvas"></canvas>
 
 <button id="panelToggle" title="Toggle settings"><span class="icon">&#9776;</span>Settings</button>
@@ -388,6 +398,14 @@
     <div class="hint">On = gravity also wraps around edges, so stars near opposite edges can attract each other.</div>
   </div>
 
+  <div class="control-group">
+    <label class="checkbox-label" for="showPaths">
+      <input type="checkbox" id="showPaths">
+      Show Paths
+    </label>
+    <div class="hint">Long exposure: every star leaves a faint line where it has been. Turn off to clear.</div>
+  </div>
+
   <button class="action" id="randomizeBtn">Randomize Positions</button>
   <button class="action" id="regenerateBtn">Regenerate Stars</button>
   <button class="action" id="pauseBtn">Pause</button>
@@ -406,6 +424,10 @@
 (() => {
   const canvas = document.getElementById('canvas');
   const ctx = canvas.getContext('2d');
+  // Long-exposure layer that sits under the stars and is never faded
+  const pathsCanvas = document.getElementById('pathsCanvas');
+  const pathsCtx = pathsCanvas.getContext('2d');
+  const PATH_ALPHA = 0.12;
 
   const panel = document.getElementById('panel');
   const panelToggle = document.getElementById('panelToggle');
@@ -421,6 +443,7 @@
   const trailInput = document.getElementById('trail');
   const wrapEdgesInput = document.getElementById('wrapEdges');
   const wrapGravityInput = document.getElementById('wrapGravity');
+  const showPathsInput = document.getElementById('showPaths');
 
   const starCountVal = document.getElementById('starCountVal');
   const gravityVal = document.getElementById('gravityVal');
@@ -462,7 +485,8 @@
     wrapEdges: false,
     wrapGravity: false,
     lockSizes: false,
-    shape: 'circle'
+    shape: 'circle',
+    showPaths: false
   };
 
   function resize() {
@@ -470,6 +494,18 @@
     height = window.innerHeight;
     canvas.width = width;
     canvas.height = height;
+
+    // Resizing a canvas wipes it, so carry the drawn paths over
+    let saved = null;
+    if (pathsCanvas.width > 0 && pathsCanvas.height > 0) {
+      saved = document.createElement('canvas');
+      saved.width = pathsCanvas.width;
+      saved.height = pathsCanvas.height;
+      saved.getContext('2d').drawImage(pathsCanvas, 0, 0);
+    }
+    pathsCanvas.width = width;
+    pathsCanvas.height = height;
+    if (saved) pathsCtx.drawImage(saved, 0, 0);
   }
   window.addEventListener('resize', resize);
   resize();
@@ -602,8 +638,10 @@
       }
     }
 
-    // Update positions
+    // Update positions (remembering where each star started, for path lines)
     for (const s of stars) {
+      s.px = s.x;
+      s.py = s.y;
       s.x += s.vx;
       s.y += s.vy;
     }
@@ -679,6 +717,25 @@
         }
       }
     }
+
+    if (config.showPaths) drawPaths();
+  }
+
+  // Add this step's movement of every star to the long-exposure layer
+  function drawPaths() {
+    pathsCtx.lineWidth = 1;
+    pathsCtx.lineCap = 'round';
+    for (const s of stars) {
+      const dx = s.x - s.px;
+      const dy = s.y - s.py;
+      // Skip the jump when a star wraps to the opposite edge
+      if (Math.abs(dx) > width / 2 || Math.abs(dy) > height / 2) continue;
+      pathsCtx.beginPath();
+      pathsCtx.moveTo(s.px, s.py);
+      pathsCtx.lineTo(s.x, s.y);
+      pathsCtx.strokeStyle = s.color(PATH_ALPHA);
+      pathsCtx.stroke();
+    }
   }
 
   // Trace a regular polygon with `sides` corners, inscribed in a circle of the given radius
@@ -695,9 +752,12 @@
   }
 
   function draw() {
-    // Trail effect: partially clear instead of full clear
+    // Trail effect: partially erase instead of full clear. Erasing toward
+    // transparent (not painting black) lets the paths layer show through.
+    ctx.globalCompositeOperation = 'destination-out';
     ctx.fillStyle = `rgba(0, 0, 0, ${config.trail})`;
     ctx.fillRect(0, 0, width, height);
+    ctx.globalCompositeOperation = 'source-over';
 
     for (const s of stars) {
       ctx.beginPath();
@@ -843,6 +903,11 @@
 
   wrapGravityInput.addEventListener('change', () => {
     config.wrapGravity = wrapGravityInput.checked;
+  });
+
+  showPathsInput.addEventListener('change', () => {
+    config.showPaths = showPathsInput.checked;
+    if (!config.showPaths) pathsCtx.clearRect(0, 0, width, height);
   });
 
   randomizeBtn.addEventListener('click', randomizePositions);
@@ -1073,8 +1138,6 @@
 
   // --- Init ---
   createStars(config.starCount);
-  ctx.fillStyle = '#000';
-  ctx.fillRect(0, 0, width, height);
   requestAnimationFrame(loop);
 })();
 </script>
