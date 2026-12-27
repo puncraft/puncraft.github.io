@@ -74,7 +74,7 @@
     transform: translateX(-100%);
     transition: transform 0.3s ease;
     box-sizing: border-box;
-    padding: 70px 20px 20px 20px;
+    padding: 70px 20px 96px 20px;
     overflow-y: auto;
   }
 
@@ -268,6 +268,68 @@
     color: #fff;
   }
 
+  /* Bottom toolbar: what pressing on the stars does */
+  #toolbar {
+    position: fixed;
+    bottom: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 20;
+    display: flex;
+    align-items: stretch;
+    gap: 4px;
+    padding: 5px;
+    border-radius: 12px;
+    border: 1px solid rgba(255,255,255,0.2);
+    background: rgba(20,20,30,0.7);
+    backdrop-filter: blur(4px);
+  }
+
+  #toolbar button {
+    width: 54px;
+    padding: 5px 0 4px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: none;
+    color: #ccc;
+    cursor: pointer;
+    font-family: inherit;
+    line-height: 1.1;
+    transition: background 0.15s;
+  }
+
+  #toolbar button:hover {
+    background: rgba(60,60,80,0.8);
+  }
+
+  #toolbar button.active {
+    background: rgba(100,120,230,0.45);
+    border-color: rgba(140,160,255,0.6);
+    color: #fff;
+  }
+
+  #toolbar .tool-icon {
+    display: block;
+    font-size: 19px;
+    margin-bottom: 2px;
+  }
+
+  #toolbar .tool-label {
+    display: block;
+    font-size: 10px;
+  }
+
+  #toolbar .divider {
+    width: 1px;
+    margin: 4px 2px;
+    background: rgba(255,255,255,0.2);
+  }
+
+  /* No room for the fps counter beside the toolbar on small screens */
+  @media (max-width: 640px) {
+    #fps { display: none; }
+  }
+
   #fps {
     position: fixed;
     bottom: 8px;
@@ -292,7 +354,7 @@
   <div id="introCard" role="dialog" aria-labelledby="introTitle">
     <h1 id="introTitle">Gravity Wheel</h1>
     <p>Every star pulls on every other star, but color matters: stars are drawn to similar colors and pushed away by opposite ones on the color wheel.</p>
-    <p><strong>Press and hold anywhere</strong> to pull the stars toward you. Drag to lead them around.</p>
+    <p><strong>Press and hold anywhere</strong> to pull the stars toward you. Drag to lead them around. The toolbar at the bottom changes what pressing does: push, swirl, add stars, or a black hole.</p>
     <div class="try">Try a preset</div>
     <div class="presets">
       <button class="action" data-preset="galaxy">Galaxy</button>
@@ -307,7 +369,7 @@
 
 <div id="panel">
   <h2>Gravity Wheel Settings</h2>
-  <div class="hint" style="margin: -4px 0 16px;">Tip: press and hold on the stars to pull them toward you.</div>
+  <div class="hint" style="margin: -4px 0 16px;">Tip: press and hold on the stars to use the tool picked in the bottom toolbar.</div>
 
   <div class="control-group">
     <label for="starCount">Number of Stars <span class="value" id="starCountVal">100</span></label>
@@ -418,6 +480,16 @@
   <button class="action" id="presetRainbowBtn">Rainbow Sort</button>
 </div>
 
+<div id="toolbar" role="toolbar" aria-label="What pressing on the stars does">
+  <button data-tool="pull" class="active" title="Pull stars toward your finger"><span class="tool-icon">🧲</span><span class="tool-label">Pull</span></button>
+  <button data-tool="push" title="Push stars away from your finger"><span class="tool-icon">💨</span><span class="tool-label">Push</span></button>
+  <button data-tool="swirl" title="Make stars orbit your finger"><span class="tool-icon">🌀</span><span class="tool-label">Swirl</span></button>
+  <button data-tool="add" title="Drag to paint new stars"><span class="tool-icon">✨</span><span class="tool-label">Add</span></button>
+  <button data-tool="blackhole" title="Pull stars in and swallow them"><span class="tool-icon">⚫</span><span class="tool-label">Black Hole</span></button>
+  <div class="divider"></div>
+  <button id="eraseBtn" title="Erase path lines while you drag (works with any tool)"><span class="tool-icon">🧽</span><span class="tool-label">Erase</span></button>
+</div>
+
 <div id="fps"></div>
 
 <script>
@@ -472,6 +544,14 @@
   const pointer = { active: false, x: 0, y: 0, id: null };
   const WELL_STRENGTH = 12000; // acceleration numerator, independent of the Gravity slider
   const WELL_SOFTENING = 60;   // pixels, keeps the pull smooth right under the pointer
+
+  // Toolbar state: one force tool (or none) plus an independent eraser
+  let tool = 'pull';           // 'pull' | 'push' | 'swirl' | 'add' | 'blackhole' | null
+  let eraseOn = false;
+  const ERASE_RADIUS = 28;     // pixels
+  const BLACK_HOLE_RADIUS = 14; // stars closer than this to the center are swallowed
+  const MAX_STARS = 1600;      // same as the Number of Stars slider maximum
+  let addHue = 0;              // hue of the next painted star; drifts so strokes become rainbows
 
   const config = {
     starCount: 100,
@@ -621,8 +701,8 @@
       a.vx += fx / a.mass;
       a.vy += fy / a.mass;
 
-      // Pull toward the pointer while it is held down
-      if (pointer.active) {
+      // Force from the pointer while it is held down, depending on the tool
+      if (pointer.active && (tool === 'pull' || tool === 'push' || tool === 'swirl' || tool === 'blackhole')) {
         let wx = pointer.x - a.x;
         let wy = pointer.y - a.y;
         if (config.wrapGravity) {
@@ -634,8 +714,22 @@
         const wDistSq = wx * wx + wy * wy + WELL_SOFTENING * WELL_SOFTENING;
         const wDist = Math.sqrt(wDistSq);
         const accel = WELL_STRENGTH / wDistSq;
-        a.vx += (wx / wDist) * accel;
-        a.vy += (wy / wDist) * accel;
+        const ux = wx / wDist; // unit vector toward the pointer
+        const uy = wy / wDist;
+        if (tool === 'pull') {
+          a.vx += ux * accel;
+          a.vy += uy * accel;
+        } else if (tool === 'push') {
+          a.vx -= ux * accel;
+          a.vy -= uy * accel;
+        } else if (tool === 'swirl') {
+          // Sideways (counterclockwise) plus enough inward pull to keep stars orbiting
+          a.vx += (-uy * 0.9 + ux * 0.8) * accel;
+          a.vy += (ux * 0.9 + uy * 0.8) * accel;
+        } else if (tool === 'blackhole') {
+          a.vx += ux * accel * 1.5;
+          a.vy += uy * accel * 1.5;
+        }
       }
 
       // Clamp speed
@@ -652,6 +746,23 @@
       s.py = s.y;
       s.x += s.vx;
       s.y += s.vy;
+    }
+
+    if (pointer.active && tool === 'blackhole') {
+      stars = stars.filter(s => {
+        const dx = s.x - pointer.x;
+        const dy = s.y - pointer.y;
+        return dx * dx + dy * dy > BLACK_HOLE_RADIUS * BLACK_HOLE_RADIUS;
+      });
+    }
+
+    if (pointer.active && tool === 'add' && stars.length < MAX_STARS) {
+      const s = new Star();
+      s.x = s.px = pointer.x + (Math.random() - 0.5) * 16;
+      s.y = s.py = pointer.y + (Math.random() - 0.5) * 16;
+      s.hue = addHue;
+      addHue = (addHue + 3) % 360;
+      stars.push(s);
     }
 
     // Collisions: stars occupy physical space and cannot overlap.
@@ -791,13 +902,30 @@
     }
     ctx.shadowBlur = 0;
 
-    // Faint ring under the pointer so the pull is visible
+    // Show what the pointer is doing
     if (pointer.active) {
-      ctx.beginPath();
-      ctx.arc(pointer.x, pointer.y, 18, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
       ctx.lineWidth = 1.5;
-      ctx.stroke();
+      if (tool === 'blackhole') {
+        ctx.beginPath();
+        ctx.arc(pointer.x, pointer.y, BLACK_HOLE_RADIUS, 0, Math.PI * 2);
+        ctx.fillStyle = '#000';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 180, 120, 0.6)';
+        ctx.stroke();
+      } else if (tool) {
+        ctx.beginPath();
+        ctx.arc(pointer.x, pointer.y, 18, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+        ctx.stroke();
+      }
+      if (eraseOn) {
+        ctx.beginPath();
+        ctx.setLineDash([4, 4]);
+        ctx.arc(pointer.x, pointer.y, ERASE_RADIUS, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
     }
   }
 
@@ -1098,11 +1226,43 @@
     pointer.x = e.clientX;
     pointer.y = e.clientY;
     canvas.setPointerCapture(e.pointerId);
+    addHue = Math.random() * 360; // each painted stroke starts at a new color
+    if (eraseOn) erasePaths(pointer.x, pointer.y, pointer.x, pointer.y);
   });
   canvas.addEventListener('pointermove', (e) => {
     if (!pointer.active || e.pointerId !== pointer.id) return;
+    if (eraseOn) erasePaths(pointer.x, pointer.y, e.clientX, e.clientY);
     pointer.x = e.clientX;
     pointer.y = e.clientY;
+  });
+
+  // Wipe path lines along the drag, as a thick round stroke so fast drags leave no gaps
+  function erasePaths(x0, y0, x1, y1) {
+    pathsCtx.save();
+    pathsCtx.globalCompositeOperation = 'destination-out';
+    pathsCtx.lineWidth = ERASE_RADIUS * 2;
+    pathsCtx.lineCap = 'round';
+    pathsCtx.strokeStyle = '#000';
+    pathsCtx.beginPath();
+    pathsCtx.moveTo(x0, y0);
+    pathsCtx.lineTo(x1 + 0.01, y1); // nudge so a tap with no movement still erases a dot
+    pathsCtx.stroke();
+    pathsCtx.restore();
+  }
+
+  // --- Toolbar ---
+  const toolButtons = document.querySelectorAll('#toolbar [data-tool]');
+  for (const btn of toolButtons) {
+    btn.addEventListener('click', () => {
+      // Tapping the active tool turns it off (handy for erase-only)
+      tool = tool === btn.dataset.tool ? null : btn.dataset.tool;
+      for (const b of toolButtons) b.classList.toggle('active', b.dataset.tool === tool);
+    });
+  }
+  const eraseBtn = document.getElementById('eraseBtn');
+  eraseBtn.addEventListener('click', () => {
+    eraseOn = !eraseOn;
+    eraseBtn.classList.toggle('active', eraseOn);
   });
   function releasePointer(e) {
     if (e.pointerId !== pointer.id) return;
